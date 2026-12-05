@@ -16,11 +16,7 @@ import { extractHttpUrl, generatePin, isValidPin } from '../utils/formatters';
 import { createImageThumbnail } from '../utils/thumbnail';
 import { isNfcSupported, scanPinNdef, writePinNdef } from '../services/nfc';
 import { FirestoreSignalingAdapter, type SignalingAdapter } from '../services/signaling';
-import {
-  HexDropPeer,
-  unlockLocalIceIfPermitted,
-  type OutgoingFileEntry
-} from '../services/webrtc';
+import { HexDropPeer, type OutgoingFileEntry } from '../services/webrtc';
 import { useWakeLock } from './useWakeLock';
 
 const PRESENCE_HEARTBEAT_MS = 15000;
@@ -128,6 +124,7 @@ export function useHexDrop(): UseHexDropResult {
   const autoConnectPinRef = useRef<string | null>(initialParams.pin);
   const nearbyUnsubRef = useRef<(() => void) | null>(null);
   const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectStageRef = useRef<string>('joining');
 
   const hasActiveTransfer = useMemo(
     () =>
@@ -432,11 +429,9 @@ export function useHexDrop(): UseHexDropResult {
       onPeerJoined: (remote: DeviceIdentity) => {
         setPeerDevice(remote);
         setConnectionState('connecting');
-        void unlockLocalIceIfPermitted()
-          .then(() => {
-            const peer = createPeerInstance('host', activePinRef.current);
-            return peer.createOffer();
-          })
+        const peer = createPeerInstance('host', activePinRef.current);
+        void peer
+          .createOffer()
           .then((offer) => adapterRef.current?.sendOffer(activePinRef.current, offer))
           .catch((err) => {
             setConnectionState('error');
@@ -446,13 +441,14 @@ export function useHexDrop(): UseHexDropResult {
       onPeerLeft: () => {
         destroyPeer();
         setPeerDevice(null);
-        if (activeRoleRef.current === 'host' && adapterRef.current) {
-          void startHostingSession(adapterRef.current, myPinRef.current);
+        if (activeRoleRef.current === 'host') {
+          setConnectionState('hosting');
         } else {
           setConnectionState('idle');
         }
       },
       onOffer: (sdp: RTCSessionDescriptionInit) => {
+        connectStageRef.current = 'ice_checking';
         if (!peerRef.current) {
           createPeerInstance('guest', activePinRef.current);
         }
@@ -479,7 +475,7 @@ export function useHexDrop(): UseHexDropResult {
         setConnectionError(message);
       }
     });
-  }, [createPeerInstance, destroyPeer, startHostingSession]);
+  }, [createPeerInstance, destroyPeer]);
 
   const connectWithPin = useCallback(
     async (rawPin: string) => {
@@ -503,17 +499,20 @@ export function useHexDrop(): UseHexDropResult {
       clearConnectTimer();
 
       try {
-        await unlockLocalIceIfPermitted();
+        connectStageRef.current = 'joining';
         await adapter.leaveRoom(activePinRef.current);
         createPeerInstance('guest', pin);
         connectTimerRef.current = setTimeout(() => {
           connectTimerRef.current = null;
           if (connectionStateRef.current === 'connecting') {
+            const stage = connectStageRef.current;
             destroyPeer();
             setPeerDevice(null);
             setConnectionState('error');
             setConnectionError(
-              'Connection timed out. Refresh the other device or tap New PIN and try again.'
+              stage === 'waiting_offer'
+                ? 'Other device did not respond. Keep its screen awake or refresh it and try again.'
+                : 'Connection timed out over this network. Keep both devices on the same Wi-Fi/hotspot and try again.'
             );
             if (adapterRef.current === adapter) {
               void adapter.createRoom(myPinRef.current, deviceRef.current).catch(() => undefined);
@@ -523,6 +522,7 @@ export function useHexDrop(): UseHexDropResult {
           }
         }, CONNECT_TIMEOUT_MS);
         const hostDevice = await adapter.joinRoom(pin, deviceRef.current);
+        connectStageRef.current = 'waiting_offer';
         if (hostDevice) {
           setPeerDevice(hostDevice);
         }
@@ -542,7 +542,6 @@ export function useHexDrop(): UseHexDropResult {
   );
 
   useEffect(() => {
-    void unlockLocalIceIfPermitted();
     const adapter = createAdapter();
     adapterRef.current = adapter;
     setNearbyPeers([]);

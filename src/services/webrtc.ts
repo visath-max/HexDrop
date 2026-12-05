@@ -304,34 +304,6 @@ async function abortAccumulatorStream(acc: IncomingFileAccumulator): Promise<voi
   }
 }
 
-let localIceUnlocked = false;
-
-export async function unlockLocalIceIfPermitted(): Promise<void> {
-  if (
-    localIceUnlocked ||
-    typeof navigator === 'undefined' ||
-    !navigator.mediaDevices?.getUserMedia ||
-    !navigator.permissions?.query
-  ) {
-    return;
-  }
-  try {
-    const status = await navigator.permissions.query({
-      name: 'camera' as PermissionName
-    });
-    if (status.state !== 'granted') {
-      return;
-    }
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
-    for (const track of stream.getTracks()) {
-      track.stop();
-    }
-    localIceUnlocked = true;
-  } catch {
-    return;
-  }
-}
-
 export class HexDropPeer {
   private pc: RTCPeerConnection;
   private dc: RTCDataChannel | null = null;

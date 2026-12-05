@@ -495,14 +495,6 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
     this.activeSessionId = sessionId;
     this.activeRole = 'guest';
 
-    if (roomData.guestDevice?.id === device.id) {
-      await updateDoc(roomRef, {
-        guestDevice: null,
-        offer: null,
-        answer: null
-      });
-    }
-
     await updateDoc(roomRef, {
       guestDevice: device,
       offer: null,

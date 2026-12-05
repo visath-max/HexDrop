@@ -303,13 +303,7 @@ export function PairPanel({
                     key={peer.id}
                     type="button"
                     disabled={isConnecting}
-                    onClick={() => {
-                      if (typeof window !== 'undefined') {
-                        window.location.assign(`/?pin=${encodeURIComponent(peer.pin)}`);
-                      } else {
-                        void onConnectWithPin(peer.pin);
-                      }
-                    }}
+                    onClick={() => void onConnectWithPin(peer.pin)}
                     className="hex-btn-secondary flex items-center gap-2.5 lg:gap-3 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] px-3 py-2.5 lg:p-3.5 2xl:px-4 2xl:py-4 text-left focus-visible:outline-[3px] focus-visible:outline-[var(--accent)] disabled:opacity-50"
                   >
                     <DeviceIcon kind={peer.kind} filled className="w-6 h-6 text-[var(--accent)] shrink-0" />
