@@ -1,0 +1,156 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isValidPin(pin) {
+      return pin is string && pin.matches('^[0-9]{4}$');
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[a-zA-Z0-9_-]{1,128}$');
+    }
+
+    function isValidDeviceKind(kind) {
+      return kind is string && kind in ['watch', 'iphone', 'phone', 'tablet', 'laptop', 'tv'];
+    }
+
+    function isValidDevice(device) {
+      return device is map &&
+        device.keys().hasAll(['id', 'name', 'kind']) &&
+        device.keys().hasOnly(['id', 'name', 'kind']) &&
+        isValidId(device.id) &&
+        device.name is string &&
+        device.name.size() >= 1 &&
+        device.name.size() <= 80 &&
+        isValidDeviceKind(device.kind);
+    }
+
+    function isValidSdp(sdp, allowedTypes) {
+      return sdp is map &&
+        sdp.keys().hasAll(['type', 'sdp']) &&
+        sdp.keys().hasOnly(['type', 'sdp', 'sessionId']) &&
+        sdp.type is string &&
+        sdp.type in allowedTypes &&
+        sdp.sdp is string &&
+        sdp.sdp.size() <= 65536 &&
+        (!('sessionId' in sdp) || isValidId(sdp.sessionId));
+    }
+
+    function isValidCandidateMap(cand) {
+      return cand is map &&
+        cand.keys().hasAll(['candidate']) &&
+        cand.keys().hasOnly(['candidate', 'sdpMid', 'sdpMLineIndex', 'usernameFragment']) &&
+        cand.candidate is string &&
+        cand.candidate.size() <= 2048 &&
+        (!('sdpMid' in cand) || cand.sdpMid == null || (cand.sdpMid is string && cand.sdpMid.size() <= 64)) &&
+        (!('sdpMLineIndex' in cand) || cand.sdpMLineIndex == null || (cand.sdpMLineIndex is int && cand.sdpMLineIndex >= 0 && cand.sdpMLineIndex <= 65535)) &&
+        (!('usernameFragment' in cand) || cand.usernameFragment == null || (cand.usernameFragment is string && cand.usernameFragment.size() <= 256));
+    }
+
+    function isValidRoom(data, pin) {
+      return data.keys().hasAll(['pin', 'sessionId', 'hostDevice', 'guestDevice', 'offer', 'answer', 'createdAt']) &&
+        data.keys().hasOnly(['pin', 'sessionId', 'hostDevice', 'guestDevice', 'offer', 'answer', 'createdAt']) &&
+        data.pin is string &&
+        data.pin == pin &&
+        isValidId(data.sessionId) &&
+        isValidDevice(data.hostDevice) &&
+        (data.guestDevice == null || isValidDevice(data.guestDevice)) &&
+        (data.offer == null || isValidSdp(data.offer, ['offer', 'pranswer', 'rollback'])) &&
+        (data.answer == null || isValidSdp(data.answer, ['answer', 'pranswer', 'rollback'])) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoomUpdate(pin) {
+      let signalingUpdate = request.resource.data.diff(resource.data).affectedKeys().hasOnly(['guestDevice', 'offer', 'answer']) &&
+        request.resource.data.pin == resource.data.pin &&
+        request.resource.data.sessionId == resource.data.sessionId &&
+        request.resource.data.hostDevice == resource.data.hostDevice &&
+        request.resource.data.createdAt == resource.data.createdAt;
+      let roomReset = request.resource.data.sessionId != resource.data.sessionId &&
+        request.resource.data.guestDevice == null &&
+        request.resource.data.offer == null &&
+        request.resource.data.answer == null &&
+        request.resource.data.createdAt == request.time;
+      return isValidRoom(request.resource.data, pin) && (signalingUpdate || roomReset);
+    }
+
+    function isValidCandidateDoc(data) {
+      return data.keys().hasAll(['sessionId', 'candidate', 'createdAt']) &&
+        data.keys().hasOnly(['sessionId', 'candidate', 'createdAt']) &&
+        isValidId(data.sessionId) &&
+        isValidCandidateMap(data.candidate) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNearbyPeer(data, deviceId) {
+      return data.keys().hasAll(['id', 'pin', 'name', 'kind', 'ipHash', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'pin', 'name', 'kind', 'ipHash', 'updatedAt']) &&
+        data.id is string &&
+        data.id == deviceId &&
+        isValidPin(data.pin) &&
+        data.name is string &&
+        data.name.size() >= 1 &&
+        data.name.size() <= 80 &&
+        isValidDeviceKind(data.kind) &&
+        data.ipHash is string &&
+        data.ipHash.matches('^[a-fA-F0-9]{1,64}$') &&
+        data.updatedAt is timestamp;
+    }
+
+    function roomExists(pin) {
+      return exists(/databases/$(database)/documents/rooms/$(pin));
+    }
+
+    match /rooms/{pin} {
+      allow get: if isValidPin(pin);
+      allow list: if false;
+      allow create: if isValidPin(pin) &&
+        isValidRoom(request.resource.data, pin) &&
+        request.resource.data.createdAt == request.time;
+      allow update: if isValidPin(pin) && isValidRoomUpdate(pin);
+      allow delete: if isValidPin(pin);
+
+      match /hostCandidates/{candidateId} {
+        allow get: if isValidPin(pin) && isValidId(candidateId);
+        allow list: if isValidPin(pin);
+        allow create: if isValidPin(pin) &&
+          isValidId(candidateId) &&
+          roomExists(pin) &&
+          isValidCandidateDoc(request.resource.data) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidPin(pin) && isValidId(candidateId);
+      }
+
+      match /guestCandidates/{candidateId} {
+        allow get: if isValidPin(pin) && isValidId(candidateId);
+        allow list: if isValidPin(pin);
+        allow create: if isValidPin(pin) &&
+          isValidId(candidateId) &&
+          roomExists(pin) &&
+          isValidCandidateDoc(request.resource.data) &&
+          request.resource.data.createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidPin(pin) && isValidId(candidateId);
+      }
+    }
+
+    match /nearby/{deviceId} {
+      allow get: if isValidId(deviceId);
+      allow list: if (request.query.limit == null || request.query.limit <= 50) &&
+        resource.data.ipHash is string;
+      allow create: if isValidId(deviceId) &&
+        isValidNearbyPeer(request.resource.data, deviceId) &&
+        request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(deviceId) &&
+        isValidNearbyPeer(request.resource.data, deviceId) &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.updatedAt == request.time;
+      allow delete: if isValidId(deviceId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
