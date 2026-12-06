@@ -7,11 +7,11 @@ import type {
 } from '../types/hexdrop';
 
 export const CHUNK_SIZE = 65536;
-export const READ_BLOCK_SIZE = 8 * 1024 * 1024;
-export const BUFFERED_AMOUNT_LOW_THRESHOLD = 4 * 1024 * 1024;
-export const MAX_BUFFERED_AMOUNT = 8 * 1024 * 1024;
+export const READ_BLOCK_SIZE = 4 * 1024 * 1024;
+export const BUFFERED_AMOUNT_LOW_THRESHOLD = 1024 * 1024;
+export const MAX_BUFFERED_AMOUNT = 4 * 1024 * 1024;
 const STREAM_TO_DISK_THRESHOLD = 64 * 1024 * 1024;
-const OPFS_FLUSH_BYTES = 4 * 1024 * 1024;
+const OPFS_FLUSH_BYTES = 2 * 1024 * 1024;
 
 function buildIceServers(): RTCIceServer[] {
   const servers: RTCIceServer[] = [
@@ -757,6 +757,29 @@ export class HexDropPeer {
     }
   }
 
+  private waitForInitialIce(timeoutMs = 650): Promise<void> {
+    if (this.closed || this.pc.iceGatheringState === 'complete') {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        this.pc.removeEventListener('icegatheringstatechange', onState);
+        resolve();
+      };
+      const onState = () => {
+        if (this.pc.iceGatheringState === 'complete') {
+          finish();
+        }
+      };
+      const timer = setTimeout(finish, timeoutMs);
+      this.pc.addEventListener('icegatheringstatechange', onState);
+    });
+  }
+
   async createOffer(): Promise<RTCSessionDescriptionInit> {
     const gameChannel = this.pc.createDataChannel('hexdrop-game', { ordered: true });
     this.attachGameChannel(gameChannel);
@@ -764,7 +787,8 @@ export class HexDropPeer {
     this.attachDataChannel(channel);
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
-    return offer;
+    await this.waitForInitialIce();
+    return this.pc.localDescription ?? offer;
   }
 
   async acceptAnswer(sdp: RTCSessionDescriptionInit): Promise<void> {
@@ -795,7 +819,8 @@ export class HexDropPeer {
     await this.flushQueuedCandidates();
     const answer = await this.pc.createAnswer();
     await this.pc.setLocalDescription(answer);
-    return answer;
+    await this.waitForInitialIce();
+    return this.pc.localDescription ?? answer;
   }
 
   async addIceCandidate(candidate: RTCIceCandidateInit): Promise<void> {
@@ -908,7 +933,7 @@ export class HexDropPeer {
 
   private async sendSingleFile(fileId: string, file: File): Promise<void> {
     const totalSize = file.size;
-    const chunkSize = CHUNK_SIZE;
+    const chunkSize = getOptimalChunkSize(this.pc.sctp?.maxMessageSize);
     const samples: SpeedSample[] = [{ time: Date.now(), bytes: 0 }];
     let bytesSent = 0;
     let lastEmitAt = 0;
