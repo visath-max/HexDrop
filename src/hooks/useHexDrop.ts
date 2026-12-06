@@ -516,6 +516,7 @@ export function useHexDrop(): UseHexDropResult {
             );
             if (adapterRef.current === adapter) {
               void adapter.createRoom(myPinRef.current, deviceRef.current).catch(() => undefined);
+              void adapter.announcePresence(deviceRef.current, myPinRef.current).catch(() => undefined);
               activeRoleRef.current = 'host';
               activePinRef.current = myPinRef.current;
             }
@@ -533,6 +534,7 @@ export function useHexDrop(): UseHexDropResult {
         setConnectionError(err instanceof Error ? err.message : 'Unable to join room');
         if (adapterRef.current === adapter) {
           void adapter.createRoom(myPinRef.current, deviceRef.current).catch(() => undefined);
+          void adapter.announcePresence(deviceRef.current, myPinRef.current).catch(() => undefined);
           activeRoleRef.current = 'host';
           activePinRef.current = myPinRef.current;
         }
@@ -578,7 +580,7 @@ export function useHexDrop(): UseHexDropResult {
         return;
       }
       const state = connectionStateRef.current;
-      if (state === 'idle' || state === 'hosting') {
+      if (state === 'idle' || state === 'hosting' || state === 'error') {
         void adapter.announcePresence(deviceRef.current, myPinRef.current).catch(() => undefined);
       } else {
         void adapter.refreshNearby?.().catch(() => undefined);
@@ -590,7 +592,7 @@ export function useHexDrop(): UseHexDropResult {
         return;
       }
       const state = connectionStateRef.current;
-      if (state === 'idle' || state === 'hosting') {
+      if (state === 'idle' || state === 'hosting' || state === 'error') {
         void adapter.announcePresence(deviceRef.current, myPinRef.current).catch(() => undefined);
       }
     }, PRESENCE_HEARTBEAT_MS);

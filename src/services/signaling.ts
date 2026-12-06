@@ -219,7 +219,7 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
   private activeRole: 'host' | 'guest' | null = null;
   private lastOfferSdp: string | null = null;
   private lastAnswerSdp: string | null = null;
-  private hostOfferSent = false;
+  private hostJoining = false;
   private seenPeerId: string | null = null;
   private seenCandidateIds = new Set<string>();
 
@@ -376,7 +376,7 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
     }
     this.lastOfferSdp = null;
     this.lastAnswerSdp = null;
-    this.hostOfferSent = false;
+    this.hostJoining = false;
     this.seenPeerId = null;
     this.seenCandidateIds.clear();
   }
@@ -414,22 +414,23 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
         if (data.sessionId !== this.activeSessionId) {
           return;
         }
-        if (!data.guestDevice && this.seenPeerId) {
-          this.seenPeerId = null;
-          this.hostOfferSent = false;
-          this.lastAnswerSdp = null;
-          this.seenCandidateIds.clear();
-          this.callbacks.onPeerLeft?.();
+        if (!data.guestDevice) {
+          this.hostJoining = false;
+          if (this.seenPeerId) {
+            this.seenPeerId = null;
+            this.lastAnswerSdp = null;
+            this.seenCandidateIds.clear();
+            this.callbacks.onPeerLeft?.();
+          }
         }
         const isFreshReconnect =
           Boolean(data.guestDevice) &&
-          data.guestDevice?.id === this.seenPeerId &&
           !data.offer &&
           !data.answer &&
-          this.hostOfferSent;
+          !this.hostJoining;
         if (data.guestDevice && (data.guestDevice.id !== this.seenPeerId || isFreshReconnect)) {
           this.seenPeerId = data.guestDevice.id;
-          this.hostOfferSent = false;
+          this.hostJoining = true;
           this.lastAnswerSdp = null;
           this.seenCandidateIds.clear();
           this.callbacks.onPeerJoined?.(data.guestDevice);
@@ -494,6 +495,14 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
     const sessionId = roomData.sessionId ?? '';
     this.activeSessionId = sessionId;
     this.activeRole = 'guest';
+
+    if (roomData.guestDevice?.id === device.id && !roomData.offer && !roomData.answer) {
+      await updateDoc(roomRef, {
+        guestDevice: null,
+        offer: null,
+        answer: null
+      });
+    }
 
     await updateDoc(roomRef, {
       guestDevice: device,
@@ -562,7 +571,7 @@ export class FirestoreSignalingAdapter implements SignalingAdapter {
 
   async sendOffer(pin: string, sdp: RTCSessionDescriptionInit): Promise<void> {
     const db = this.getDb();
-    this.hostOfferSent = true;
+    this.hostJoining = false;
     await updateDoc(doc(db, 'rooms', pin), {
       offer: {
         type: sdp.type,

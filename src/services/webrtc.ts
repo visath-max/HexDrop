@@ -47,7 +47,7 @@ export const RTC_CONFIG: RTCConfiguration = {
 };
 
 const FRAME_VERSION = 1;
-const PROGRESS_THROTTLE_MS = 80;
+const PROGRESS_THROTTLE_MS = 150;
 const SPEED_WINDOW_MS = 2000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
